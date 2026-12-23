@@ -8,6 +8,7 @@ import android.app.AlertDialog;
 import android.app.DownloadManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
@@ -17,7 +18,11 @@ import android.os.Environment;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputConnectionWrapper;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.URLUtil;
@@ -32,6 +37,7 @@ import android.widget.FrameLayout;
 import android.widget.ProgressBar;
 import android.widget.Toast;
 import android.window.OnBackInvokedDispatcher;
+import org.json.JSONObject;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
@@ -39,8 +45,19 @@ import java.util.List;
 public final class WebViewActivity extends Activity {
     private static final int REQ_FILE = 101;
     private static final int REQ_PERM = 102;
+    private static final int FAST_PASTE_MIN = 3000;
+    private static final int ATTACH_PASTE_MIN = 20000;
     private static final String DESKTOP_UA =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+    private static final String FAST_PASTE_JS =
+            "(function(){if(window.__plFast)return;window.__plFast=1;"
+          + "document.addEventListener('paste',function(e){"
+          + "var t=e.clipboardData&&e.clipboardData.getData('text/plain');"
+          + "if(!t||t.length<" + FAST_PASTE_MIN + ")return;"
+          + "e.preventDefault();e.stopImmediatePropagation();"
+          + "if(window.PinLoomBridge){window.PinLoomBridge.onLargePaste(t);}"
+          + "},true);})();";
 
     private static int startedCount = 0;
     private static WeakReference<WebViewActivity> liveOwner = new WeakReference<>(null);
@@ -154,10 +171,11 @@ public final class WebViewActivity extends Activity {
 
     @SuppressLint("SetJavaScriptEnabled")
     private void createWebView(Bundle restore) {
-        webView = new WebView(this);
+        webView = new FastWebView(this);
         webView.setBackgroundColor(bg);
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
+        webView.addJavascriptInterface(new PasteBridge(), "PinLoomBridge");
 
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);
@@ -180,6 +198,10 @@ public final class WebViewActivity extends Activity {
         }
 
         webView.setWebViewClient(new WebViewClient() {
+            @Override public void onPageFinished(WebView v, String url) {
+                v.evaluateJavascript(FAST_PASTE_JS, null);
+            }
+
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
                 String scheme = req.getUrl().getScheme();
                 return scheme != null && !"http".equals(scheme) && !"https".equals(scheme);
@@ -218,8 +240,9 @@ public final class WebViewActivity extends Activity {
                 String[] opts = isImg
                         ? new String[]{"Copy link", "Share", "Save image"}
                         : new String[]{"Copy link", "Share"};
+                String dlgTitle = extra.length() > 120 ? extra.substring(0, 120) + "…" : extra;
                 new AlertDialog.Builder(this)
-                        .setTitle(extra.length() > 120 ? extra.substring(0, 120) + "…" : extra)
+                        .setTitle(dlgTitle)
                         .setItems(opts, (d, i) -> {
                             if (i == 0) {
                                 ClipboardManager cm = getSystemService(ClipboardManager.class);
@@ -315,6 +338,106 @@ public final class WebViewActivity extends Activity {
         if (restored == null) webView.loadUrl(siteUrl);
         savedWebState = null;
         needsRebuild = false;
+    }
+
+    private final class PasteBridge {
+        @JavascriptInterface public void onLargePaste(String text) {
+            if (text != null) runOnUiThread(() -> handleLargePaste(text));
+        }
+    }
+
+    private void handleLargePaste(String raw) {
+        if (webView == null || isFinishing() || isDestroyed()) return;
+        if (raw.length() < ATTACH_PASTE_MIN) {
+            fastInject(raw);
+            return;
+        }
+        int kb = Math.max(1, raw.length() / 1024);
+        new AlertDialog.Builder(this)
+                .setTitle("Large paste (" + kb + " KB)")
+                .setMessage("Attach as paste.txt to avoid freezing the editor?")
+                .setPositiveButton("Attach as paste.txt", (d, w) -> attachAsTxt(raw))
+                .setNeutralButton("Paste as text", (d, w) -> fastInject(raw))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void attachAsTxt(String raw) {
+        if (webView == null) return;
+        String q = JSONObject.quote(raw);
+        String js = "(function(t){try{"
+                + "var f=new File([t],'paste.txt',{type:'text/plain'});"
+                + "var dt=new DataTransfer();dt.items.add(f);"
+                + "var inp=document.querySelector('input[type=\"file\"]');"
+                + "if(inp){inp.files=dt.files;inp.dispatchEvent(new Event('change',{bubbles:true}));return 'ok';}"
+                + "var el=document.activeElement||document.body;"
+                + "el.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:dt}));"
+                + "return 'drop';"
+                + "}catch(e){return 'fail';}})(" + q + ");";
+        webView.evaluateJavascript(js, res -> {
+            if ("\"fail\"".equals(res) || "null".equals(res)) fastInject(raw);
+            else Toast.makeText(this, "Attached paste.txt (" + (raw.length() / 1024) + " KB)", Toast.LENGTH_SHORT).show();
+        });
+    }
+
+    private void fastInject(String raw) {
+        if (webView == null) return;
+        String q = JSONObject.quote(raw);
+        String js = "(function(t){var el=document.activeElement;if(!el)return;"
+                + "var prev=el.style.contain;try{el.spellcheck=false;el.setAttribute('autocorrect','off');el.style.contain='layout style';}catch(x){}"
+                + "if(el.tagName==='TEXTAREA'||el.tagName==='INPUT'){"
+                + "el.setRangeText(t,el.selectionStart,el.selectionEnd,'end');"
+                + "el.dispatchEvent(new Event('input',{bubbles:true}));"
+                + "}else{document.execCommand('insertText',false,t);}"
+                + "requestAnimationFrame(function(){try{el.style.contain=prev||'';}catch(x){}});})(" + q + ");";
+        webView.evaluateJavascript(js, null);
+        if (raw.length() >= 8000) {
+            Toast.makeText(this, "Fast-pasted " + (raw.length() / 1024) + " KB", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private final class FastWebView extends WebView {
+        FastWebView(Context ctx) { super(ctx); }
+
+        @Override public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
+            InputConnection base = super.onCreateInputConnection(outAttrs);
+            if (base == null) return null;
+            return new InputConnectionWrapper(base, true) {
+                @Override public boolean commitText(CharSequence text, int newCursorPosition) {
+                    if (text != null && text.length() >= FAST_PASTE_MIN) {
+                        String copy = text.toString();
+                        runOnUiThread(() -> handleLargePaste(copy));
+                        return true;
+                    }
+                    return super.commitText(text, newCursorPosition);
+                }
+
+                @Override public boolean setComposingText(CharSequence text, int newCursorPosition) {
+                    if (text != null && text.length() >= FAST_PASTE_MIN) {
+                        String copy = text.toString();
+                        runOnUiThread(() -> handleLargePaste(copy));
+                        return true;
+                    }
+                    return super.setComposingText(text, newCursorPosition);
+                }
+
+                @Override public boolean performContextMenuAction(int id) {
+                    if (id == android.R.id.paste || id == android.R.id.pasteAsPlainText) {
+                        ClipboardManager cm = getSystemService(ClipboardManager.class);
+                        if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip() != null
+                                && cm.getPrimaryClip().getItemCount() > 0) {
+                            CharSequence cs = cm.getPrimaryClip().getItemAt(0).coerceToText(getContext());
+                            if (cs != null && cs.length() >= FAST_PASTE_MIN) {
+                                String copy = cs.toString();
+                                runOnUiThread(() -> handleLargePaste(copy));
+                                return true;
+                            }
+                        }
+                    }
+                    return super.performContextMenuAction(id);
+                }
+            };
+        }
     }
 
     private boolean sameSite(String a, String b) {
