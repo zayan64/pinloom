@@ -14,12 +14,12 @@ import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.PermissionRequest;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -40,58 +40,80 @@ public final class WebViewActivity extends Activity {
     private static final String DESKTOP_UA =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
+    private static int startedCount = 0;
+
+    private FrameLayout root;
     private WebView webView;
     private ProgressBar progress;
     private ValueCallback<Uri[]> fileCallback;
     private PermissionRequest pendingPerm;
-    private float downY;
-    private boolean canPull;
+    private Bundle savedWebState;
+    private boolean isVisible;
+    private boolean needsRebuild;
 
-    @SuppressLint({"SetJavaScriptEnabled", "ClickableViewAccessibility"})
+    private String siteUrl;
+    private String baseHost;
+    private boolean desktop;
+    private int zoom;
+    private int bg;
+
+    @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         String id = getIntent().getStringExtra(LaunchActivity.EXTRA_ID);
         String title = getIntent().getStringExtra(LaunchActivity.EXTRA_TITLE);
-        String url = getIntent().getStringExtra(LaunchActivity.EXTRA_URL);
-        if (url == null || url.isEmpty()) url = "https://gemini.google.com";
+        siteUrl = getIntent().getStringExtra(LaunchActivity.EXTRA_URL);
+        if (siteUrl == null || siteUrl.isEmpty()) siteUrl = "https://gemini.google.com";
         if (title == null || title.isEmpty()) title = "PinLoom";
         int color = getIntent().getIntExtra(LaunchActivity.EXTRA_COLOR, 0xFF4285F4);
-        boolean desktop = getIntent().getBooleanExtra(LaunchActivity.EXTRA_DESKTOP, false);
+        desktop = getIntent().getBooleanExtra(LaunchActivity.EXTRA_DESKTOP, false);
         boolean keepOn = getIntent().getBooleanExtra(LaunchActivity.EXTRA_KEEP_ON, false);
-        int zoom = getIntent().getIntExtra(LaunchActivity.EXTRA_ZOOM, 100);
+        zoom = getIntent().getIntExtra(LaunchActivity.EXTRA_ZOOM, 100);
+        baseHost = Uri.parse(siteUrl).getHost();
 
         if (keepOn) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         boolean dark = ThemeUtil.isDark(this);
-        int bg = dark ? 0xFF0E0E10 : 0xFFFFFFFF;
+        bg = dark ? 0xFF0E0E10 : 0xFFFFFFFF;
 
         Bitmap icon = id != null ? IconStore.loadCached(this, id) : null;
-        if (icon == null) icon = IconStore.makeFallback(new SiteEntry(id, title, url, color, desktop, keepOn, zoom));
+        if (icon == null) icon = IconStore.makeFallback(new SiteEntry(id, title, siteUrl, color, desktop, keepOn, zoom));
         setTaskDescription(new ActivityManager.TaskDescription(title, icon, bg));
 
-        FrameLayout root = new FrameLayout(this);
+        root = new FrameLayout(this);
         root.setBackgroundColor(bg);
         root.setFitsSystemWindows(true);
-        webView = new WebView(this);
-        webView.setBackgroundColor(bg);
-        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
-        CookieManager cookies = CookieManager.getInstance();
-        cookies.setAcceptCookie(true);
-        cookies.setAcceptThirdPartyCookies(webView, true);
 
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100);
         progress.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(2)));
-
-        root.addView(webView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(progress);
+
         setContentView(root);
         ThemeUtil.applyBars(this, bg, dark);
+
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> {
+                    if (webView != null && webView.canGoBack()) webView.goBack();
+                    else moveTaskToBack(true);
+                });
+
+        buildWebView(savedInstanceState != null ? savedInstanceState : null);
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private void buildWebView(Bundle restore) {
+        if (webView != null) return;
+        webView = new WebView(this);
+        webView.setBackgroundColor(bg);
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
+
+        CookieManager cookies = CookieManager.getInstance();
+        cookies.setAcceptCookie(true);
+        cookies.setAcceptThirdPartyCookies(webView, true);
 
         WebSettings ws = webView.getSettings();
         ws.setJavaScriptEnabled(true);
@@ -101,7 +123,6 @@ public final class WebViewActivity extends Activity {
         ws.setAllowFileAccess(true);
         ws.setAllowContentAccess(true);
         ws.setCacheMode(WebSettings.LOAD_DEFAULT);
-        ws.setOffscreenPreRaster(true);
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         ws.setAlgorithmicDarkeningAllowed(true);
         ws.setTextZoom(zoom);
@@ -111,11 +132,21 @@ public final class WebViewActivity extends Activity {
             ws.setLoadWithOverviewMode(true);
         }
 
-        // 100% self-contained: keep all http/https links inside PinLoom
         webView.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
                 String scheme = req.getUrl().getScheme();
                 return scheme != null && !"http".equals(scheme) && !"https".equals(scheme);
+            }
+
+            @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
+                if (v.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) v.getParent()).removeView(v);
+                }
+                v.destroy();
+                if (v == webView) webView = null;
+                if (isVisible) buildWebView(savedWebState);
+                else needsRebuild = true;
+                return true;
             }
         });
 
@@ -158,9 +189,12 @@ public final class WebViewActivity extends Activity {
                 progress.setVisibility(p < 100 ? View.VISIBLE : View.GONE);
                 progress.setProgress(p);
             }
+
             @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
                 if (fileCallback != null) fileCallback.onReceiveValue(null);
                 fileCallback = cb;
+                // Keep renderer alive while external picker is open
+                if (webView != null) webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
                 Intent i = new Intent(Intent.ACTION_GET_CONTENT);
                 i.addCategory(Intent.CATEGORY_OPENABLE);
                 String[] accepts = p.getAcceptTypes();
@@ -175,25 +209,32 @@ public final class WebViewActivity extends Activity {
                         }
                     }
                 }
-                if (mimes.size() == 1) {
-                    i.setType(mimes.get(0));
-                } else if (mimes.size() > 1) {
+                if (mimes.size() == 1) i.setType(mimes.get(0));
+                else if (mimes.size() > 1) {
                     i.setType("*/*");
                     i.putExtra(Intent.EXTRA_MIME_TYPES, mimes.toArray(new String[0]));
-                } else {
-                    i.setType("*/*");
-                }
+                } else i.setType("*/*");
                 if (p.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
                     i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
                 }
                 try { startActivityForResult(Intent.createChooser(i, "Select file"), REQ_FILE); }
                 catch (Exception e) {
                     try { startActivityForResult(p.createIntent(), REQ_FILE); }
-                    catch (Exception e2) { fileCallback = null; return false; }
+                    catch (Exception e2) {
+                        fileCallback = null;
+                        if (webView != null) webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
+                        return false;
+                    }
                 }
                 return true;
             }
+
             @Override public void onPermissionRequest(PermissionRequest req) {
+                String reqHost = req.getOrigin() != null ? req.getOrigin().getHost() : null;
+                if (baseHost != null && reqHost != null && !sameSite(baseHost, reqHost)) {
+                    req.deny();
+                    return;
+                }
                 List<String> need = new ArrayList<>();
                 for (String res : req.getResources()) {
                     if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res)
@@ -213,38 +254,66 @@ public final class WebViewActivity extends Activity {
             }
         });
 
+        root.addView(webView, 0, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        if (restore != null) webView.restoreState(restore);
+        else webView.loadUrl(siteUrl);
+        needsRebuild = false;
+    }
 
-        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> {
-                    if (webView.canGoBack()) webView.goBack();
-                    else moveTaskToBack(true);
-                });
+    private boolean sameSite(String a, String b) {
+        a = a.toLowerCase().replaceFirst("^www\\.", "");
+        b = b.toLowerCase().replaceFirst("^www\\.", "");
+        return a.equals(b) || b.endsWith("." + a) || a.endsWith("." + b);
+    }
 
-        webView.loadUrl(url);
+    @Override protected void onStart() {
+        super.onStart();
+        isVisible = true;
+        if (needsRebuild || webView == null) buildWebView(savedWebState);
+        if (startedCount++ == 0 && webView != null) webView.resumeTimers();
     }
 
     @Override protected void onResume() {
         super.onResume();
-        if (webView != null) {
-            webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
-            webView.onResume();
-        }
+        if (webView != null) webView.onResume();
     }
 
     @Override protected void onPause() {
         if (webView != null) {
             webView.onPause();
             CookieManager.getInstance().flush();
-            webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, true);
         }
         super.onPause();
     }
 
+    @Override protected void onStop() {
+        isVisible = false;
+        if (--startedCount <= 0) {
+            startedCount = 0;
+            if (webView != null) webView.pauseTimers();
+        }
+        super.onStop();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        if (webView != null) webView.saveState(out);
+    }
+
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);
-        if (webView != null && level >= TRIM_MEMORY_BACKGROUND) {
-            webView.clearCache(false);
+        if (webView != null && !isVisible && level >= TRIM_MEMORY_BACKGROUND
+                && fileCallback == null && pendingPerm == null) {
+            Bundle b = new Bundle();
+            webView.saveState(b);
+            savedWebState = b;
+            root.removeView(webView);
+            webView.stopLoading();
+            webView.destroy();
+            webView = null;
+            needsRebuild = true;
         }
     }
 
@@ -272,6 +341,7 @@ public final class WebViewActivity extends Activity {
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         if (req == REQ_FILE && fileCallback != null) {
+            if (webView != null) webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
             Uri[] out = null;
             if (res == RESULT_OK && data != null) {
                 if (data.getClipData() != null && data.getClipData().getItemCount() > 0) {
@@ -301,6 +371,9 @@ public final class WebViewActivity extends Activity {
 
     @Override protected void onDestroy() {
         if (webView != null) {
+            if (webView.getParent() instanceof ViewGroup) {
+                ((ViewGroup) webView.getParent()).removeView(webView);
+            }
             webView.stopLoading();
             webView.destroy();
             webView = null;
