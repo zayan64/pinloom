@@ -168,7 +168,7 @@ final class IconStore {
             conn.setConnectTimeout(4000);
             conn.setReadTimeout(4000);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) PinLoom/1.4");
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) PinLoom/2.2");
             if (conn.getResponseCode() != 200) return null;
             try (InputStream is = conn.getInputStream();
                  ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
@@ -194,10 +194,19 @@ final class IconStore {
             conn.setConnectTimeout(4500);
             conn.setReadTimeout(4500);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "PinLoom/1.4");
+            conn.setRequestProperty("User-Agent", "PinLoom/2.2");
             if (conn.getResponseCode() != 200) return null;
-            try (InputStream is = conn.getInputStream()) {
-                return BitmapFactory.decodeStream(is);
+            try (InputStream is = conn.getInputStream();
+                 ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[4096];
+                int n, total = 0;
+                while ((n = is.read(buf)) != -1) {
+                    total += n;
+                    if (total > 524288) return null;
+                    bos.write(buf, 0, n);
+                }
+                byte[] data = bos.toByteArray();
+                return BitmapFactory.decodeByteArray(data, 0, data.length);
             }
         } catch (Exception ignored) {
             return null;

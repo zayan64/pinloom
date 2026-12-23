@@ -105,7 +105,7 @@ public final class MainActivity extends Activity {
         if (Intent.ACTION_SEND.equals(getIntent().getAction())) {
             String txt = getIntent().getStringExtra(Intent.EXTRA_TEXT);
             if (txt != null) {
-                Matcher m = P_URL.matcher(txt);
+                Matcher m = P_URL.matcher(txt.length() > 4096 ? txt.substring(0, 4096) : txt);
                 if (m.find()) showEditDialog(null, m.group());
             }
         }
@@ -321,10 +321,10 @@ public final class MainActivity extends Activity {
                 });
 
         if (existing != null) {
-            b.setNeutralButton("Clear Data", (d, w) -> {
+            b.setNeutralButton("Clear All Cookies", (d, w) -> {
                 CookieManager.getInstance().removeAllCookies(null);
                 CookieManager.getInstance().flush();
-                Toast.makeText(this, "Site cookies cleared", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "All site cookies cleared", Toast.LENGTH_SHORT).show();
             });
         }
         b.show();

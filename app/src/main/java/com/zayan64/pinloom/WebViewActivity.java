@@ -124,8 +124,10 @@ public final class WebViewActivity extends Activity {
 
     private void evictForSiteSwitch() {
         if (webView == null) return;
-        Bundle state = new Bundle();
-        if (webView.saveState(state) != null) savedWebState = state;
+        try {
+            Bundle state = new Bundle();
+            if (webView.saveState(state) != null) savedWebState = state;
+        } catch (Throwable ignored) {}
         WebView old = webView;
         if (old.getParent() instanceof ViewGroup) ((ViewGroup) old.getParent()).removeView(old);
         old.stopLoading();
@@ -138,9 +140,15 @@ public final class WebViewActivity extends Activity {
         WebViewActivity next = waitingOwner.get();
         if (next != null && !next.isFinishing() && !next.isDestroyed()) {
             waitingOwner = new WeakReference<>(null);
-            Bundle st = next.deferredRestore;
-            next.deferredRestore = null;
-            next.claimWebViewSlot(st);
+            if (next.isVisible) {
+                Bundle st = next.deferredRestore;
+                next.deferredRestore = null;
+                next.claimWebViewSlot(st);
+            } else {
+                if (next.deferredRestore != null) next.savedWebState = next.deferredRestore;
+                next.deferredRestore = null;
+                next.needsRebuild = true;
+            }
         }
     }
 
@@ -178,11 +186,20 @@ public final class WebViewActivity extends Activity {
             }
 
             @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
+                if (fileCallback != null) {
+                    fileCallback.onReceiveValue(null);
+                    fileCallback = null;
+                }
+                if (pendingPerm != null) {
+                    pendingPerm.deny();
+                    pendingPerm = null;
+                }
                 if (v.getParent() instanceof ViewGroup) ((ViewGroup) v.getParent()).removeView(v);
                 v.destroy();
                 if (v == webView) webView = null;
-                if (isVisible) claimWebViewSlot(savedWebState);
-                else needsRebuild = true;
+                resumeWaitingOwner();
+                if (isVisible && webView == null) claimWebViewSlot(savedWebState);
+                else if (webView == null) needsRebuild = true;
                 return true;
             }
         });
@@ -202,7 +219,7 @@ public final class WebViewActivity extends Activity {
                         ? new String[]{"Copy link", "Share", "Save image"}
                         : new String[]{"Copy link", "Share"};
                 new AlertDialog.Builder(this)
-                        .setTitle(extra)
+                        .setTitle(extra.length() > 120 ? extra.substring(0, 120) + "…" : extra)
                         .setItems(opts, (d, i) -> {
                             if (i == 0) {
                                 ClipboardManager cm = getSystemService(ClipboardManager.class);
@@ -268,7 +285,7 @@ public final class WebViewActivity extends Activity {
 
             @Override public void onPermissionRequest(PermissionRequest req) {
                 String reqHost = req.getOrigin() != null ? req.getOrigin().getHost() : null;
-                if (baseHost != null && reqHost != null && !sameSite(baseHost, reqHost)) {
+                if (baseHost == null || reqHost == null || !sameSite(baseHost, reqHost)) {
                     req.deny();
                     return;
                 }
@@ -337,7 +354,7 @@ public final class WebViewActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        if (webView != null) webView.saveState(out);
+        try { if (webView != null) webView.saveState(out); } catch (Throwable ignored) {}
     }
 
     @Override public void onTrimMemory(int level) {
@@ -349,6 +366,10 @@ public final class WebViewActivity extends Activity {
     }
 
     private void enqueueDownload(String url, String ua, String cd, String mime) {
+        if (url == null || url.startsWith("data:") || url.startsWith("blob:")) {
+            Toast.makeText(this, "Inline image cannot be saved directly", Toast.LENGTH_SHORT).show();
+            return;
+        }
         try {
             DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url));
             if (mime != null) r.setMimeType(mime);
