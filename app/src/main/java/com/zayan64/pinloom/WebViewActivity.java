@@ -99,6 +99,7 @@ public final class WebViewActivity extends Activity {
         ws.setDatabaseEnabled(true);
         ws.setMediaPlaybackRequiresUserGesture(false);
         ws.setAllowFileAccess(true);
+        ws.setAllowContentAccess(true);
         ws.setCacheMode(WebSettings.LOAD_DEFAULT);
         ws.setOffscreenPreRaster(true);
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
@@ -160,8 +161,36 @@ public final class WebViewActivity extends Activity {
             @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
                 if (fileCallback != null) fileCallback.onReceiveValue(null);
                 fileCallback = cb;
-                try { startActivityForResult(p.createIntent(), REQ_FILE); }
-                catch (Exception e) { fileCallback = null; return false; }
+                Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                String[] accepts = p.getAcceptTypes();
+                List<String> mimes = new ArrayList<>();
+                if (accepts != null) {
+                    for (String a : accepts) {
+                        if (a != null && !a.trim().isEmpty()) {
+                            for (String part : a.split(",")) {
+                                String t = part.trim();
+                                if (!t.isEmpty() && !mimes.contains(t)) mimes.add(t);
+                            }
+                        }
+                    }
+                }
+                if (mimes.size() == 1) {
+                    i.setType(mimes.get(0));
+                } else if (mimes.size() > 1) {
+                    i.setType("*/*");
+                    i.putExtra(Intent.EXTRA_MIME_TYPES, mimes.toArray(new String[0]));
+                } else {
+                    i.setType("*/*");
+                }
+                if (p.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                    i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                }
+                try { startActivityForResult(Intent.createChooser(i, "Select file"), REQ_FILE); }
+                catch (Exception e) {
+                    try { startActivityForResult(p.createIntent(), REQ_FILE); }
+                    catch (Exception e2) { fileCallback = null; return false; }
+                }
                 return true;
             }
             @Override public void onPermissionRequest(PermissionRequest req) {
@@ -241,8 +270,21 @@ public final class WebViewActivity extends Activity {
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
         if (req == REQ_FILE && fileCallback != null) {
-            fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res, data));
+            Uri[] out = null;
+            if (res == RESULT_OK && data != null) {
+                if (data.getClipData() != null && data.getClipData().getItemCount() > 0) {
+                    int n = data.getClipData().getItemCount();
+                    out = new Uri[n];
+                    for (int k = 0; k < n; k++) out[k] = data.getClipData().getItemAt(k).getUri();
+                } else if (data.getData() != null) {
+                    out = new Uri[]{ data.getData() };
+                } else {
+                    out = WebChromeClient.FileChooserParams.parseResult(res, data);
+                }
+            }
+            fileCallback.onReceiveValue(out);
             fileCallback = null;
         }
     }
