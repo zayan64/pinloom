@@ -16,7 +16,7 @@ final class SiteStore {
         List<SiteEntry> out = new ArrayList<>();
         if (raw == null) {
             out.add(new SiteEntry("gemini-default", "Gemini", "https://gemini.google.com",
-                    0xFF4285F4, false, false, false, 100));
+                    0xFF4285F4, false, false, 100));
             save(ctx, out);
             return out;
         }

@@ -10,7 +10,6 @@ public final class LaunchActivity extends Activity {
     static final String EXTRA_TITLE = "title";
     static final String EXTRA_URL = "url";
     static final String EXTRA_COLOR = "color";
-    static final String EXTRA_FULLSCREEN = "fullscreen";
     static final String EXTRA_DESKTOP = "desktop";
     static final String EXTRA_KEEP_ON = "keep_on";
     static final String EXTRA_ZOOM = "text_zoom";
@@ -28,34 +27,27 @@ public final class LaunchActivity extends Activity {
                         in.getStringExtra(EXTRA_TITLE),
                         url,
                         in.getIntExtra(EXTRA_COLOR, 0xFF4285F4),
-                        in.getBooleanExtra(EXTRA_FULLSCREEN, false),
                         in.getBooleanExtra(EXTRA_DESKTOP, false),
                         in.getBooleanExtra(EXTRA_KEEP_ON, false),
                         in.getIntExtra(EXTRA_ZOOM, 100)
                 );
             }
         }
-        if (entry != null) open(this, entry, null);
+        if (entry != null) open(this, entry);
         else startActivity(new Intent(this, MainActivity.class));
         finish();
     }
 
-    static void open(Activity act, SiteEntry s, CustomTabsHelper ct) {
-        if (s.fullscreen) {
-            Intent w = new Intent(act, WebViewActivity.class);
-            w.putExtra(EXTRA_ID, s.id);
-            w.putExtra(EXTRA_TITLE, s.title);
-            w.putExtra(EXTRA_URL, s.url);
-            w.putExtra(EXTRA_COLOR, s.color);
-            w.putExtra(EXTRA_DESKTOP, s.desktop);
-            w.putExtra(EXTRA_KEEP_ON, s.keepScreenOn);
-            w.putExtra(EXTRA_ZOOM, s.textZoom);
-            w.addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
-            act.startActivity(w);
-        } else if (ct != null) {
-            ct.launch(act, s);
-        } else {
-            CustomTabsHelper.launchStatic(act, s, null, null);
-        }
+    static void open(Activity act, SiteEntry s) {
+        Intent w = new Intent(act, WebViewActivity.class);
+        w.putExtra(EXTRA_ID, s.id);
+        w.putExtra(EXTRA_TITLE, s.title);
+        w.putExtra(EXTRA_URL, s.url);
+        w.putExtra(EXTRA_COLOR, s.color);
+        w.putExtra(EXTRA_DESKTOP, s.desktop);
+        w.putExtra(EXTRA_KEEP_ON, s.keepScreenOn);
+        w.putExtra(EXTRA_ZOOM, s.textZoom);
+        w.addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+        act.startActivity(w);
     }
 }

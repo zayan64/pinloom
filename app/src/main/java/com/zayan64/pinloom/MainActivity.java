@@ -15,7 +15,6 @@ import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.WindowInsetsController;
 import android.webkit.CookieManager;
 import android.widget.Button;
 import android.widget.EditText;
@@ -38,21 +37,15 @@ public final class MainActivity extends Activity {
 
     private List<SiteEntry> sites;
     private LinearLayout listBox;
-    private TextView statusText;
-    private CustomTabsHelper ctHelper;
     private boolean dark;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        ctHelper = new CustomTabsHelper();
         sites = SiteStore.load(this);
-        dark = CustomTabsHelper.isDark(this);
-
-        int bg = dark ? 0xFF0E0E10 : 0xFFF5F5F7;
-        int fg = dark ? 0xFFF2F2F7 : 0xFF111114;
-        getWindow().setStatusBarColor(bg);
-        getWindow().setNavigationBarColor(bg);
+        dark = ThemeUtil.isDark(this);
+        int bg = ThemeUtil.bg(dark);
+        int fg = ThemeUtil.fg(dark);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -77,13 +70,13 @@ public final class MainActivity extends Activity {
         header.addView(addBtn);
         root.addView(header);
 
-        statusText = new TextView(this);
-        statusText.setTextColor(fg);
-        statusText.setTextSize(12);
-        statusText.setAlpha(0.65f);
-        statusText.setPadding(0, dp(4), 0, dp(14));
-        statusText.setOnClickListener(v -> pickBrowser());
-        root.addView(statusText);
+        TextView sub = new TextView(this);
+        sub.setText("Standalone • Zero external apps");
+        sub.setTextColor(fg);
+        sub.setTextSize(12);
+        sub.setAlpha(0.6f);
+        sub.setPadding(0, dp(4), 0, dp(14));
+        root.addView(sub);
 
         ScrollView scroll = new ScrollView(this);
         listBox = new LinearLayout(this);
@@ -93,15 +86,7 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         setContentView(root);
-
-        try {
-            WindowInsetsController ic = getWindow().getInsetsController();
-            if (ic != null) {
-                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                ic.setSystemBarsAppearance(dark ? 0 : mask, mask);
-            }
-        } catch (Throwable ignored) {}
+        ThemeUtil.applyBars(this, bg, dark);
 
         render();
         for (SiteEntry s : sites) {
@@ -119,33 +104,9 @@ public final class MainActivity extends Activity {
         }
     }
 
-    @Override protected void onStart() {
-        super.onStart();
-        String pkg = ctHelper.bind(this, sites);
-        statusText.setText(pkg != null ? "Speed Mode → " + pkg + " (tap to change)" : "No Custom Tabs browser found");
-    }
-
-    @Override protected void onStop() {
-        ctHelper.unbind(this);
-        super.onStop();
-    }
-
-    private void pickBrowser() {
-        List<String> list = CustomTabsHelper.listProviders(this);
-        if (list.isEmpty()) return;
-        String[] items = list.toArray(new String[0]);
-        new AlertDialog.Builder(this)
-                .setTitle("Speed Mode browser")
-                .setItems(items, (d, idx) -> {
-                    CustomTabsHelper.saveProvider(this, items[idx]);
-                    String pkg = ctHelper.bind(this, sites);
-                    statusText.setText("Speed Mode → " + pkg + " (tap to change)");
-                }).show();
-    }
-
     private void render() {
-        int cardColor = dark ? 0xFF1A1A1F : 0xFFFFFFFF;
-        int fg = dark ? 0xFFF2F2F7 : 0xFF111114;
+        int cardColor = ThemeUtil.card(dark);
+        int fg = ThemeUtil.fg(dark);
         listBox.removeAllViews();
         for (SiteEntry s : sites) {
             LinearLayout card = new LinearLayout(this);
@@ -177,9 +138,8 @@ public final class MainActivity extends Activity {
             info.addView(name);
 
             String host = Uri.parse(s.url).getHost();
-            String mode = s.fullscreen ? (s.desktop ? "FULL • DESK" : "FULL") : "SPEED";
             TextView sub = new TextView(this);
-            sub.setText(mode + " • " + (host != null ? host : s.url));
+            sub.setText((s.desktop ? "DESKTOP • " : "") + (host != null ? host : s.url));
             sub.setTextColor(fg);
             sub.setTextSize(11);
             sub.setAlpha(0.65f);
@@ -188,7 +148,7 @@ public final class MainActivity extends Activity {
             info.addView(sub);
 
             card.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            card.setOnClickListener(v -> LaunchActivity.open(this, s, ctHelper));
+            card.setOnClickListener(v -> LaunchActivity.open(this, s));
 
             card.addView(miniBtn("Pin", fg, v -> pinShortcut(s)));
             card.addView(miniBtn("Edit", fg, v -> showEditDialog(s, null)));
@@ -233,20 +193,14 @@ public final class MainActivity extends Activity {
         else if (prefillUrl != null) urlIn.setText(prefillUrl);
         form.addView(urlIn);
 
-        Switch modeSw = new Switch(this);
-        modeSw.setText("Fullscreen WebView (off = Speed Tab)");
-        modeSw.setPadding(0, dp(10), 0, dp(6));
-        modeSw.setChecked(existing != null && existing.fullscreen);
-        form.addView(modeSw);
-
         Switch deskSw = new Switch(this);
-        deskSw.setText("Desktop mode (WebView)");
-        deskSw.setPadding(0, dp(4), 0, dp(6));
+        deskSw.setText("Desktop mode");
+        deskSw.setPadding(0, dp(10), 0, dp(6));
         deskSw.setChecked(existing != null && existing.desktop);
         form.addView(deskSw);
 
         Switch wakeSw = new Switch(this);
-        wakeSw.setText("Keep screen on (WebView)");
+        wakeSw.setText("Keep screen on");
         wakeSw.setPadding(0, dp(4), 0, dp(10));
         wakeSw.setChecked(existing != null && existing.keepScreenOn);
         form.addView(wakeSw);
@@ -304,8 +258,7 @@ public final class MainActivity extends Activity {
                     String t = rawTitle.isEmpty() ? Uri.parse(u).getHost() : rawTitle;
                     SiteEntry updated = new SiteEntry(
                             existing != null ? existing.id : null, t, u, chosen[0],
-                            modeSw.isChecked(), deskSw.isChecked(), wakeSw.isChecked(),
-                            70 + zoomBar.getProgress());
+                            deskSw.isChecked(), wakeSw.isChecked(), 70 + zoomBar.getProgress());
                     if (existing != null) {
                         int idx = sites.indexOf(existing);
                         if (idx >= 0) sites.set(idx, updated);
@@ -321,7 +274,7 @@ public final class MainActivity extends Activity {
                                     (autoTitle && ft != null && !ft.isEmpty()) ? ft : updated.title,
                                     updated.url,
                                     fc != null ? fc : updated.color,
-                                    updated.fullscreen, updated.desktop, updated.keepScreenOn, updated.textZoom);
+                                    updated.desktop, updated.keepScreenOn, updated.textZoom);
                             for (int i = 0; i < sites.size(); i++) {
                                 if (sites.get(i).id.equals(updated.id)) {
                                     sites.set(i, merged);
@@ -332,7 +285,6 @@ public final class MainActivity extends Activity {
                         }
                         render();
                     });
-                    if (!updated.fullscreen) ctHelper.prewarm(updated.url);
                     render();
                 });
 
@@ -340,7 +292,7 @@ public final class MainActivity extends Activity {
             b.setNeutralButton("Clear Data", (d, w) -> {
                 CookieManager.getInstance().removeAllCookies(null);
                 CookieManager.getInstance().flush();
-                Toast.makeText(this, "WebView cookies cleared", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "Site cookies cleared", Toast.LENGTH_SHORT).show();
             });
         }
         b.show();
@@ -358,7 +310,6 @@ public final class MainActivity extends Activity {
         i.putExtra(LaunchActivity.EXTRA_TITLE, s.title);
         i.putExtra(LaunchActivity.EXTRA_URL, s.url);
         i.putExtra(LaunchActivity.EXTRA_COLOR, s.color);
-        i.putExtra(LaunchActivity.EXTRA_FULLSCREEN, s.fullscreen);
         i.putExtra(LaunchActivity.EXTRA_DESKTOP, s.desktop);
         i.putExtra(LaunchActivity.EXTRA_KEEP_ON, s.keepScreenOn);
         i.putExtra(LaunchActivity.EXTRA_ZOOM, s.textZoom);

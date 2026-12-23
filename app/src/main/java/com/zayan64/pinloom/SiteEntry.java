@@ -9,18 +9,16 @@ final class SiteEntry {
     final String title;
     final String url;
     final int color;
-    final boolean fullscreen;
     final boolean desktop;
     final boolean keepScreenOn;
     final int textZoom;
 
-    SiteEntry(String id, String title, String url, int color, boolean fullscreen,
+    SiteEntry(String id, String title, String url, int color,
               boolean desktop, boolean keepScreenOn, int textZoom) {
         this.id = (id == null || id.isEmpty()) ? UUID.randomUUID().toString() : id;
         this.title = title;
         this.url = url;
         this.color = color;
-        this.fullscreen = fullscreen;
         this.desktop = desktop;
         this.keepScreenOn = keepScreenOn;
         this.textZoom = (textZoom < 50 || textZoom > 200) ? 100 : textZoom;
@@ -32,7 +30,6 @@ final class SiteEntry {
                 .put("title", title)
                 .put("url", url)
                 .put("color", color)
-                .put("fullscreen", fullscreen)
                 .put("desktop", desktop)
                 .put("keepScreenOn", keepScreenOn)
                 .put("textZoom", textZoom);
@@ -44,7 +41,6 @@ final class SiteEntry {
                 o.optString("title", "Site"),
                 o.optString("url", "https://gemini.google.com"),
                 o.optInt("color", 0xFF4285F4),
-                o.optBoolean("fullscreen", false),
                 o.optBoolean("desktop", false),
                 o.optBoolean("keepScreenOn", false),
                 o.optInt("textZoom", 100)

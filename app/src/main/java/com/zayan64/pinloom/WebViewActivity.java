@@ -17,7 +17,6 @@ import android.os.Environment;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.PermissionRequest;
@@ -47,7 +46,6 @@ public final class WebViewActivity extends Activity {
     private PermissionRequest pendingPerm;
     private float downY;
     private boolean canPull;
-    private String baseHost;
 
     @SuppressLint({"SetJavaScriptEnabled", "ClickableViewAccessibility"})
     @Override
@@ -62,17 +60,14 @@ public final class WebViewActivity extends Activity {
         boolean desktop = getIntent().getBooleanExtra(LaunchActivity.EXTRA_DESKTOP, false);
         boolean keepOn = getIntent().getBooleanExtra(LaunchActivity.EXTRA_KEEP_ON, false);
         int zoom = getIntent().getIntExtra(LaunchActivity.EXTRA_ZOOM, 100);
-        baseHost = Uri.parse(url).getHost();
 
         if (keepOn) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
-        boolean dark = CustomTabsHelper.isDark(this);
+        boolean dark = ThemeUtil.isDark(this);
         int bg = dark ? 0xFF0E0E10 : 0xFFFFFFFF;
-        getWindow().setStatusBarColor(bg);
-        getWindow().setNavigationBarColor(bg);
 
         Bitmap icon = id != null ? IconStore.loadCached(this, id) : null;
-        if (icon == null) icon = IconStore.makeFallback(new SiteEntry(id, title, url, color, true, desktop, keepOn, zoom));
+        if (icon == null) icon = IconStore.makeFallback(new SiteEntry(id, title, url, color, desktop, keepOn, zoom));
         setTaskDescription(new ActivityManager.TaskDescription(title, icon, bg));
 
         FrameLayout root = new FrameLayout(this);
@@ -80,6 +75,10 @@ public final class WebViewActivity extends Activity {
         root.setFitsSystemWindows(true);
         webView = new WebView(this);
         webView.setBackgroundColor(bg);
+        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
+
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100);
         progress.setLayoutParams(new FrameLayout.LayoutParams(
@@ -89,15 +88,7 @@ public final class WebViewActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(progress);
         setContentView(root);
-
-        try {
-            WindowInsetsController ic = getWindow().getInsetsController();
-            if (ic != null) {
-                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                ic.setSystemBarsAppearance(dark ? 0 : mask, mask);
-            }
-        } catch (Throwable ignored) {}
+        ThemeUtil.applyBars(this, bg, dark);
 
         WebSettings ws = webView.getSettings();
         ws.setJavaScriptEnabled(true);
@@ -106,6 +97,7 @@ public final class WebViewActivity extends Activity {
         ws.setMediaPlaybackRequiresUserGesture(false);
         ws.setAllowFileAccess(true);
         ws.setCacheMode(WebSettings.LOAD_DEFAULT);
+        ws.setOffscreenPreRaster(true);
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         ws.setAlgorithmicDarkeningAllowed(true);
         ws.setTextZoom(zoom);
@@ -115,21 +107,11 @@ public final class WebViewActivity extends Activity {
             ws.setLoadWithOverviewMode(true);
         }
 
+        // 100% self-contained: keep all http/https links inside PinLoom
         webView.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
-                Uri u = req.getUrl();
-                String scheme = u.getScheme();
-                if (scheme == null) return false;
-                if (!"http".equals(scheme) && !"https".equals(scheme)) {
-                    openExternal(u);
-                    return true;
-                }
-                String h = u.getHost();
-                if (baseHost != null && h != null && !sameSite(baseHost, h) && req.isForMainFrame()) {
-                    openExternal(u);
-                    return true;
-                }
-                return false;
+                String scheme = req.getUrl().getScheme();
+                return scheme != null && !"http".equals(scheme) && !"https".equals(scheme);
             }
         });
 
@@ -145,21 +127,20 @@ public final class WebViewActivity extends Activity {
                     || type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) {
                 boolean isImg = type != WebView.HitTestResult.SRC_ANCHOR_TYPE;
                 String[] opts = isImg
-                        ? new String[]{"Open in browser", "Copy link", "Share", "Save image"}
-                        : new String[]{"Open in browser", "Copy link", "Share"};
+                        ? new String[]{"Copy link", "Share", "Save image"}
+                        : new String[]{"Copy link", "Share"};
                 new AlertDialog.Builder(this)
                         .setTitle(extra)
                         .setItems(opts, (d, i) -> {
-                            if (i == 0) openExternal(Uri.parse(extra));
-                            else if (i == 1) {
+                            if (i == 0) {
                                 ClipboardManager cm = getSystemService(ClipboardManager.class);
                                 if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("url", extra));
                                 Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show();
-                            } else if (i == 2) {
+                            } else if (i == 1) {
                                 startActivity(Intent.createChooser(
                                         new Intent(Intent.ACTION_SEND).setType("text/plain")
                                                 .putExtra(Intent.EXTRA_TEXT, extra), "Share"));
-                            } else if (i == 3) {
+                            } else if (i == 2) {
                                 enqueueDownload(extra, ws.getUserAgentString(), null, "image/*");
                             }
                         }).show();
@@ -220,21 +201,26 @@ public final class WebViewActivity extends Activity {
         webView.loadUrl(url);
     }
 
-    private boolean sameSite(String a, String b) {
-        a = a.toLowerCase().replaceFirst("^www\\.", "");
-        b = b.toLowerCase().replaceFirst("^www\\.", "");
-        return a.equals(b) || b.endsWith("." + a) || a.endsWith("." + b);
+    @Override protected void onResume() {
+        super.onResume();
+        if (webView != null) {
+            webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
+            webView.onResume();
+        }
     }
 
-    private void openExternal(Uri u) {
-        try {
-            Intent i = "intent".equals(u.getScheme())
-                    ? Intent.parseUri(u.toString(), Intent.URI_INTENT_SCHEME)
-                    : new Intent(Intent.ACTION_VIEW, u);
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(i);
-        } catch (Exception ignored) {
-            Toast.makeText(this, "No app for link", Toast.LENGTH_SHORT).show();
+    @Override protected void onPause() {
+        if (webView != null) {
+            webView.onPause();
+            webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, true);
+        }
+        super.onPause();
+    }
+
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (webView != null && level >= TRIM_MEMORY_BACKGROUND) {
+            webView.clearCache(false);
         }
     }
 
@@ -254,8 +240,8 @@ public final class WebViewActivity extends Activity {
                 dm.enqueue(r);
                 Toast.makeText(this, "Downloading " + fn, Toast.LENGTH_SHORT).show();
             }
-        } catch (Exception e) {
-            openExternal(Uri.parse(url));
+        } catch (Exception ignored) {
+            Toast.makeText(this, "Download failed", Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -277,7 +263,11 @@ public final class WebViewActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        if (webView != null) webView.destroy();
+        if (webView != null) {
+            webView.stopLoading();
+            webView.destroy();
+            webView = null;
+        }
         super.onDestroy();
     }
 
