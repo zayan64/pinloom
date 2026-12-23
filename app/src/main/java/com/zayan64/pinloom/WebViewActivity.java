@@ -184,16 +184,7 @@ public final class WebViewActivity extends Activity {
             }
         });
 
-        webView.setOnTouchListener((v, ev) -> {
-            if (ev.getAction() == MotionEvent.ACTION_DOWN) {
-                canPull = webView.getScrollY() == 0;
-                downY = ev.getRawY();
-            } else if (ev.getAction() == MotionEvent.ACTION_UP && canPull) {
-                if (ev.getRawY() - downY > dp(120)) webView.reload();
-                canPull = false;
-            }
-            return false;
-        });
+
 
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> {
