@@ -1,0 +1,27 @@
+name: Build APK
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Build release APK
+        run: |
+          gradle assembleRelease --no-daemon
+          VER=$(grep VERSION_NAME version.properties | cut -d= -f2)
+          cp app/build/outputs/apk/release/app-release.apk "PinLoom-v${VER}.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PinLoom-APK
+          path: PinLoom-v*.apk
