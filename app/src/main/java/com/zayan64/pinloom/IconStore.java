@@ -53,15 +53,15 @@ final class IconStore {
     }
 
     static Bitmap makeFallback(SiteEntry s) {
-        int sz = 192;
+        int sz = 128;
         Bitmap bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888);
         Canvas cv = new Canvas(bmp);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         p.setColor(s.color);
-        cv.drawRoundRect(new RectF(0, 0, sz, sz), 44f, 44f, p);
+        cv.drawRoundRect(new RectF(0, 0, sz, sz), 30f, 30f, p);
         p.setColor(Color.WHITE);
         p.setTextAlign(Paint.Align.CENTER);
-        p.setTextSize(96f);
+        p.setTextSize(64f);
         p.setTypeface(Typeface.DEFAULT_BOLD);
         String ch = s.title.isEmpty() ? "?" : s.title.substring(0, 1).toUpperCase();
         Paint.FontMetrics fm = p.getFontMetrics();
@@ -70,12 +70,12 @@ final class IconStore {
     }
 
     private static Bitmap roundCrop(Bitmap src) {
-        int sz = 192;
+        int sz = 128;
         Bitmap scaled = Bitmap.createScaledBitmap(src, sz, sz, true);
         Bitmap out = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888);
         Canvas cv = new Canvas(out);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        cv.drawRoundRect(new RectF(0, 0, sz, sz), 44f, 44f, p);
+        cv.drawRoundRect(new RectF(0, 0, sz, sz), 30f, 30f, p);
         p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC_IN));
         cv.drawBitmap(scaled, 0, 0, p);
         return out;
@@ -134,7 +134,7 @@ final class IconStore {
                 }
             }
             iconUrls.add(origin + "/apple-touch-icon.png");
-            iconUrls.add("https://www.google.com/s2/favicons?domain=" + Uri.encode(host) + "&sz=192");
+            iconUrls.add("https://www.google.com/s2/favicons?domain=" + Uri.encode(host) + "&sz=128");
 
             boolean savedIcon = false;
             for (String u : iconUrls) {

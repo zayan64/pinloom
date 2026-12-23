@@ -22,6 +22,7 @@ import android.webkit.PermissionRequest;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
+import android.webkit.WebBackForwardList;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -31,6 +32,7 @@ import android.widget.FrameLayout;
 import android.widget.ProgressBar;
 import android.widget.Toast;
 import android.window.OnBackInvokedDispatcher;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -41,6 +43,8 @@ public final class WebViewActivity extends Activity {
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
     private static int startedCount = 0;
+    private static WeakReference<WebViewActivity> liveOwner = new WeakReference<>(null);
+    private static WeakReference<WebViewActivity> waitingOwner = new WeakReference<>(null);
 
     private FrameLayout root;
     private WebView webView;
@@ -48,6 +52,7 @@ public final class WebViewActivity extends Activity {
     private ValueCallback<Uri[]> fileCallback;
     private PermissionRequest pendingPerm;
     private Bundle savedWebState;
+    private Bundle deferredRestore;
     private boolean isVisible;
     private boolean needsRebuild;
 
@@ -57,7 +62,6 @@ public final class WebViewActivity extends Activity {
     private int zoom;
     private int bg;
 
-    @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -100,12 +104,48 @@ public final class WebViewActivity extends Activity {
                     else moveTaskToBack(true);
                 });
 
-        buildWebView(savedInstanceState != null ? savedInstanceState : null);
+        claimWebViewSlot(savedInstanceState);
+    }
+
+    private void claimWebViewSlot(Bundle restore) {
+        if (webView != null) return;
+        WebViewActivity prev = liveOwner.get();
+        if (prev != null && prev != this) {
+            if (prev.fileCallback != null || prev.pendingPerm != null) {
+                deferredRestore = restore;
+                waitingOwner = new WeakReference<>(this);
+                return;
+            }
+            prev.evictForSiteSwitch();
+        }
+        liveOwner = new WeakReference<>(this);
+        createWebView(restore);
+    }
+
+    private void evictForSiteSwitch() {
+        if (webView == null) return;
+        Bundle state = new Bundle();
+        if (webView.saveState(state) != null) savedWebState = state;
+        WebView old = webView;
+        if (old.getParent() instanceof ViewGroup) ((ViewGroup) old.getParent()).removeView(old);
+        old.stopLoading();
+        webView = null;
+        needsRebuild = true;
+        old.destroy();
+    }
+
+    private static void resumeWaitingOwner() {
+        WebViewActivity next = waitingOwner.get();
+        if (next != null && !next.isFinishing() && !next.isDestroyed()) {
+            waitingOwner = new WeakReference<>(null);
+            Bundle st = next.deferredRestore;
+            next.deferredRestore = null;
+            next.claimWebViewSlot(st);
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private void buildWebView(Bundle restore) {
-        if (webView != null) return;
+    private void createWebView(Bundle restore) {
         webView = new WebView(this);
         webView.setBackgroundColor(bg);
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -118,7 +158,6 @@ public final class WebViewActivity extends Activity {
         WebSettings ws = webView.getSettings();
         ws.setJavaScriptEnabled(true);
         ws.setDomStorageEnabled(true);
-        ws.setDatabaseEnabled(true);
         ws.setMediaPlaybackRequiresUserGesture(false);
         ws.setAllowFileAccess(true);
         ws.setAllowContentAccess(true);
@@ -139,12 +178,10 @@ public final class WebViewActivity extends Activity {
             }
 
             @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
-                if (v.getParent() instanceof ViewGroup) {
-                    ((ViewGroup) v.getParent()).removeView(v);
-                }
+                if (v.getParent() instanceof ViewGroup) ((ViewGroup) v.getParent()).removeView(v);
                 v.destroy();
                 if (v == webView) webView = null;
-                if (isVisible) buildWebView(savedWebState);
+                if (isVisible) claimWebViewSlot(savedWebState);
                 else needsRebuild = true;
                 return true;
             }
@@ -193,7 +230,6 @@ public final class WebViewActivity extends Activity {
             @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
                 if (fileCallback != null) fileCallback.onReceiveValue(null);
                 fileCallback = cb;
-                // Keep renderer alive while external picker is open
                 if (webView != null) webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
                 Intent i = new Intent(Intent.ACTION_GET_CONTENT);
                 i.addCategory(Intent.CATEGORY_OPENABLE);
@@ -223,6 +259,7 @@ public final class WebViewActivity extends Activity {
                     catch (Exception e2) {
                         fileCallback = null;
                         if (webView != null) webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
+                        resumeWaitingOwner();
                         return false;
                     }
                 }
@@ -257,8 +294,9 @@ public final class WebViewActivity extends Activity {
         root.addView(webView, 0, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        if (restore != null) webView.restoreState(restore);
-        else webView.loadUrl(siteUrl);
+        WebBackForwardList restored = restore != null ? webView.restoreState(restore) : null;
+        if (restored == null) webView.loadUrl(siteUrl);
+        savedWebState = null;
         needsRebuild = false;
     }
 
@@ -271,7 +309,7 @@ public final class WebViewActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         isVisible = true;
-        if (needsRebuild || webView == null) buildWebView(savedWebState);
+        if (needsRebuild || webView == null) claimWebViewSlot(savedWebState);
         if (startedCount++ == 0 && webView != null) webView.resumeTimers();
     }
 
@@ -306,14 +344,7 @@ public final class WebViewActivity extends Activity {
         super.onTrimMemory(level);
         if (webView != null && !isVisible && level >= TRIM_MEMORY_BACKGROUND
                 && fileCallback == null && pendingPerm == null) {
-            Bundle b = new Bundle();
-            webView.saveState(b);
-            savedWebState = b;
-            root.removeView(webView);
-            webView.stopLoading();
-            webView.destroy();
-            webView = null;
-            needsRebuild = true;
+            evictForSiteSwitch();
         }
     }
 
@@ -356,6 +387,7 @@ public final class WebViewActivity extends Activity {
             }
             fileCallback.onReceiveValue(out);
             fileCallback = null;
+            resumeWaitingOwner();
         }
     }
 
@@ -366,14 +398,15 @@ public final class WebViewActivity extends Activity {
             if (ok) pendingPerm.grant(pendingPerm.getResources());
             else pendingPerm.deny();
             pendingPerm = null;
+            resumeWaitingOwner();
         }
     }
 
     @Override protected void onDestroy() {
+        if (liveOwner.get() == this) liveOwner = new WeakReference<>(null);
+        if (waitingOwner.get() == this) waitingOwner = new WeakReference<>(null);
         if (webView != null) {
-            if (webView.getParent() instanceof ViewGroup) {
-                ((ViewGroup) webView.getParent()).removeView(webView);
-            }
+            if (webView.getParent() instanceof ViewGroup) ((ViewGroup) webView.getParent()).removeView(webView);
             webView.stopLoading();
             webView.destroy();
             webView = null;

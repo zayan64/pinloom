@@ -25,6 +25,7 @@ import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.lang.ref.WeakReference;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -38,6 +39,8 @@ public final class MainActivity extends Activity {
     private List<SiteEntry> sites;
     private LinearLayout listBox;
     private boolean dark;
+    private boolean isVisible;
+    private boolean needsRender;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -91,7 +94,11 @@ public final class MainActivity extends Activity {
         render();
         for (SiteEntry s : sites) {
             if (!IconStore.fileFor(this, s.id).exists()) {
-                IconStore.fetchAsync(this, s, this::render);
+                WeakReference<MainActivity> ref = new WeakReference<>(this);
+                IconStore.fetchAsync(this, s, () -> {
+                    MainActivity a = ref.get();
+                    if (a != null && !a.isFinishing() && !a.isDestroyed()) a.requestRender();
+                });
             }
         }
 
@@ -102,6 +109,28 @@ public final class MainActivity extends Activity {
                 if (m.find()) showEditDialog(null, m.group());
             }
         }
+    }
+
+
+    private void requestRender() {
+        if (isVisible) render();
+        else needsRender = true;
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        isVisible = true;
+        if (needsRender) {
+            render();
+            needsRender = false;
+        }
+    }
+
+    @Override protected void onStop() {
+        isVisible = false;
+        needsRender = true;
+        if (listBox != null) listBox.removeAllViews();
+        super.onStop();
     }
 
     private void render() {
@@ -267,7 +296,10 @@ public final class MainActivity extends Activity {
                     }
                     SiteStore.save(this, sites);
                     boolean autoTitle = rawTitle.isEmpty();
+                    WeakReference<MainActivity> ref = new WeakReference<>(this);
                     IconStore.fetchMetaAsync(this, updated, (ft, fc, ok) -> {
+                        MainActivity a = ref.get();
+                        if (a == null || a.isFinishing() || a.isDestroyed()) return;
                         if ((autoTitle && ft != null && !ft.isEmpty()) || fc != null) {
                             SiteEntry merged = new SiteEntry(
                                     updated.id,
@@ -283,7 +315,7 @@ public final class MainActivity extends Activity {
                                 }
                             }
                         }
-                        render();
+                        a.requestRender();
                     });
                     render();
                 });
