@@ -168,7 +168,7 @@ final class IconStore {
             conn.setConnectTimeout(4000);
             conn.setReadTimeout(4000);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) PinLoom/2.2");
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) PinLoom/2.7");
             if (conn.getResponseCode() != 200) return null;
             try (InputStream is = conn.getInputStream();
                  ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
@@ -194,7 +194,7 @@ final class IconStore {
             conn.setConnectTimeout(4500);
             conn.setReadTimeout(4500);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "PinLoom/2.2");
+            conn.setRequestProperty("User-Agent", "PinLoom/2.7");
             if (conn.getResponseCode() != 200) return null;
             try (InputStream is = conn.getInputStream();
                  ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
