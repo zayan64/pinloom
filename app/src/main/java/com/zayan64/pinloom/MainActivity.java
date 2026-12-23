@@ -119,15 +119,13 @@ public final class MainActivity extends Activity {
         }
     }
 
-    @Override
-    protected void onStart() {
+    @Override protected void onStart() {
         super.onStart();
         String pkg = ctHelper.bind(this, sites);
         statusText.setText(pkg != null ? "Speed Mode → " + pkg + " (tap to change)" : "No Custom Tabs browser found");
     }
 
-    @Override
-    protected void onStop() {
+    @Override protected void onStop() {
         ctHelper.unbind(this);
         super.onStop();
     }

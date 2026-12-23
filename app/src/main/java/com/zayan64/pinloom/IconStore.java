@@ -110,8 +110,7 @@ final class IconStore {
                 if (ma.find()) iconUrls.add(resolve(origin, ma.group(1)));
                 Matcher mm = P_MANIFEST.matcher(html);
                 if (mm.find()) {
-                    String mUrl = resolve(origin, mm.group(1));
-                    String mJson = fetchText(mUrl, 65536);
+                    String mJson = fetchText(resolve(origin, mm.group(1)), 65536);
                     if (mJson != null) {
                         try {
                             JSONObject o = new JSONObject(mJson);
@@ -141,9 +140,8 @@ final class IconStore {
             for (String u : iconUrls) {
                 Bitmap bmp = downloadBitmap(u);
                 if (bmp != null && bmp.getWidth() >= 48 && bmp.getHeight() >= 48) {
-                    Bitmap rounded = roundCrop(bmp);
                     try (FileOutputStream out = new FileOutputStream(fileFor(app, s.id))) {
-                        rounded.compress(Bitmap.CompressFormat.PNG, 95, out);
+                        roundCrop(bmp).compress(Bitmap.CompressFormat.PNG, 95, out);
                         savedIcon = true;
                     } catch (Exception ignored) {}
                     break;
@@ -170,7 +168,7 @@ final class IconStore {
             conn.setConnectTimeout(4000);
             conn.setReadTimeout(4000);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) PinLoom/1.3");
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) PinLoom/1.4");
             if (conn.getResponseCode() != 200) return null;
             try (InputStream is = conn.getInputStream();
                  ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
@@ -196,7 +194,7 @@ final class IconStore {
             conn.setConnectTimeout(4500);
             conn.setReadTimeout(4500);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "PinLoom/1.3");
+            conn.setRequestProperty("User-Agent", "PinLoom/1.4");
             if (conn.getResponseCode() != 200) return null;
             try (InputStream is = conn.getInputStream()) {
                 return BitmapFactory.decodeStream(is);

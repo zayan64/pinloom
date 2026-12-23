@@ -156,9 +156,9 @@ public final class WebViewActivity extends Activity {
                                 if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("url", extra));
                                 Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show();
                             } else if (i == 2) {
-                                Intent sh = new Intent(Intent.ACTION_SEND).setType("text/plain")
-                                        .putExtra(Intent.EXTRA_TEXT, extra);
-                                startActivity(Intent.createChooser(sh, "Share"));
+                                startActivity(Intent.createChooser(
+                                        new Intent(Intent.ACTION_SEND).setType("text/plain")
+                                                .putExtra(Intent.EXTRA_TEXT, extra), "Share"));
                             } else if (i == 3) {
                                 enqueueDownload(extra, ws.getUserAgentString(), null, "image/*");
                             }
@@ -173,7 +173,6 @@ public final class WebViewActivity extends Activity {
                 progress.setVisibility(p < 100 ? View.VISIBLE : View.GONE);
                 progress.setProgress(p);
             }
-
             @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
                 if (fileCallback != null) fileCallback.onReceiveValue(null);
                 fileCallback = cb;
@@ -181,7 +180,6 @@ public final class WebViewActivity extends Activity {
                 catch (Exception e) { fileCallback = null; return false; }
                 return true;
             }
-
             @Override public void onPermissionRequest(PermissionRequest req) {
                 List<String> need = new ArrayList<>();
                 for (String res : req.getResources()) {
@@ -261,16 +259,14 @@ public final class WebViewActivity extends Activity {
         }
     }
 
-    @Override
-    protected void onActivityResult(int req, int res, Intent data) {
+    @Override protected void onActivityResult(int req, int res, Intent data) {
         if (req == REQ_FILE && fileCallback != null) {
             fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res, data));
             fileCallback = null;
         }
     }
 
-    @Override
-    public void onRequestPermissionsResult(int req, String[] perms, int[] grants) {
+    @Override public void onRequestPermissionsResult(int req, String[] perms, int[] grants) {
         if (req == REQ_PERM && pendingPerm != null) {
             boolean ok = grants.length > 0;
             for (int g : grants) ok &= (g == PackageManager.PERMISSION_GRANTED);
@@ -280,8 +276,7 @@ public final class WebViewActivity extends Activity {
         }
     }
 
-    @Override
-    protected void onDestroy() {
+    @Override protected void onDestroy() {
         if (webView != null) webView.destroy();
         super.onDestroy();
     }
