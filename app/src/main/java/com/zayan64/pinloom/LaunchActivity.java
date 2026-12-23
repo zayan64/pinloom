@@ -40,9 +40,11 @@ public final class LaunchActivity extends Activity {
     static void open(Activity act, SiteEntry s, CustomTabsHelper ct) {
         if (s.fullscreen) {
             Intent w = new Intent(act, WebViewActivity.class);
+            w.putExtra(EXTRA_ID, s.id);
             w.putExtra(EXTRA_TITLE, s.title);
             w.putExtra(EXTRA_URL, s.url);
             w.putExtra(EXTRA_COLOR, s.color);
+            w.addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
             act.startActivity(w);
         } else if (ct != null) {
             ct.launch(act, s);
