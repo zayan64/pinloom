@@ -48,12 +48,7 @@ public final class MainActivity extends Activity {
         int fg = dark ? 0xFFF2F2F7 : 0xFF111114;
         getWindow().setStatusBarColor(bg);
         getWindow().setNavigationBarColor(bg);
-        WindowInsetsController ic = getWindow().getInsetsController();
-        if (ic != null) {
-            int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-            ic.setSystemBarsAppearance(dark ? 0 : mask, mask);
-        }
+
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -92,7 +87,16 @@ public final class MainActivity extends Activity {
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
+        root.setFitsSystemWindows(true);
         setContentView(root);
+        try {
+            WindowInsetsController ic = getWindow().getInsetsController();
+            if (ic != null) {
+                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                ic.setSystemBarsAppearance(dark ? 0 : mask, mask);
+            }
+        } catch (Throwable ignored) {}
         render();
         for (SiteEntry s : sites) {
             if (!IconStore.fileFor(this, s.id).exists()) {

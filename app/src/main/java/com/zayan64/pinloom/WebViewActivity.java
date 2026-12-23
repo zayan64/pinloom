@@ -51,12 +51,7 @@ public final class WebViewActivity extends Activity {
         int bg = dark ? 0xFF0E0E10 : 0xFFFFFFFF;
         getWindow().setStatusBarColor(bg);
         getWindow().setNavigationBarColor(bg);
-        WindowInsetsController ic = getWindow().getInsetsController();
-        if (ic != null) {
-            int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-            ic.setSystemBarsAppearance(dark ? 0 : mask, mask);
-        }
+
 
         Bitmap icon = id != null ? IconStore.loadCached(this, id) : null;
         if (icon == null) icon = IconStore.makeFallback(new SiteEntry(id, title, url, color, true));
@@ -74,7 +69,16 @@ public final class WebViewActivity extends Activity {
         root.addView(webView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(progress);
+        root.setFitsSystemWindows(true);
         setContentView(root);
+        try {
+            WindowInsetsController ic = getWindow().getInsetsController();
+            if (ic != null) {
+                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                ic.setSystemBarsAppearance(dark ? 0 : mask, mask);
+            }
+        } catch (Throwable ignored) {}
 
         WebSettings ws = webView.getSettings();
         ws.setJavaScriptEnabled(true);
