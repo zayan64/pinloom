@@ -78,6 +78,9 @@ public final class WebViewActivity extends Activity {
         webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
+        CookieManager cm = CookieManager.getInstance();
+        cm.setAcceptCookie(true);
+        cm.setAcceptThirdPartyCookies(webView, true);
 
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100);
@@ -195,7 +198,7 @@ public final class WebViewActivity extends Activity {
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> {
                     if (webView.canGoBack()) webView.goBack();
-                    else finish();
+                    else moveTaskToBack(true);
                 });
 
         webView.loadUrl(url);
@@ -212,6 +215,7 @@ public final class WebViewActivity extends Activity {
     @Override protected void onPause() {
         if (webView != null) {
             webView.onPause();
+            CookieManager.getInstance().flush();
             webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, true);
         }
         super.onPause();

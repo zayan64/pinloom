@@ -47,7 +47,8 @@ public final class LaunchActivity extends Activity {
         w.putExtra(EXTRA_DESKTOP, s.desktop);
         w.putExtra(EXTRA_KEEP_ON, s.keepScreenOn);
         w.putExtra(EXTRA_ZOOM, s.textZoom);
-        w.addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+        w.setData(android.net.Uri.parse("pinloom://site/" + s.id));
+        w.addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT);
         act.startActivity(w);
     }
 }
