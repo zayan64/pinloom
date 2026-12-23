@@ -15,7 +15,6 @@ import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
-import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -23,6 +22,7 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputConnectionWrapper;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.URLUtil;
@@ -47,33 +47,16 @@ public final class WebViewActivity extends Activity {
     private static final int REQ_PERM = 102;
     private static final int FAST_PASTE_MIN = 3000;
     private static final int ATTACH_PASTE_MIN = 20000;
-    private static final int MAX_PASTE_CHARS = 262144;
     private static final String DESKTOP_UA =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-    // Pure page-side paste guard: zero addJavascriptInterface exposure
     private static final String FAST_PASTE_JS =
             "(function(){if(window.__plFast)return;window.__plFast=1;"
-          + "window.__plSaveSel=function(){var s=window.getSelection();"
-          + "window.__plSel=(s&&s.rangeCount>0)?s.getRangeAt(0).cloneRange():null;"
-          + "window.__plEl=document.activeElement;};"
-          + "window.__plInsert=function(t){var el=window.__plEl||document.activeElement;if(!el)return;"
-          + "try{el.focus();}catch(x){}"
-          + "if(el.tagName==='TEXTAREA'||el.tagName==='INPUT'){"
-          + "var st=el.selectionStart||0,en=el.selectionEnd||st;"
-          + "el.setRangeText(t,st,en,'end');"
-          + "el.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:t}));"
-          + "}else{"
-          + "if(window.__plSel){try{var s=window.getSelection();s.removeAllRanges();s.addRange(window.__plSel);}catch(x){}}"
-          + "var ps=el.spellcheck,pa=el.getAttribute('autocorrect');"
-          + "try{el.spellcheck=false;el.setAttribute('autocorrect','off');document.execCommand('insertText',false,t);}finally{"
-          + "try{el.spellcheck=ps;if(pa===null)el.removeAttribute('autocorrect');else el.setAttribute('autocorrect',pa);}catch(x){}}"
-          + "}window.__plSel=null;window.__plEl=null;};"
           + "document.addEventListener('paste',function(e){"
           + "var t=e.clipboardData&&e.clipboardData.getData('text/plain');"
-          + "if(!t||t.length<" + FAST_PASTE_MIN + "||t.length>" + MAX_PASTE_CHARS + ")return;"
+          + "if(!t||t.length<" + FAST_PASTE_MIN + ")return;"
           + "e.preventDefault();e.stopImmediatePropagation();"
-          + "window.__plSaveSel();window.__plInsert(t);"
+          + "if(window.PinLoomBridge){window.PinLoomBridge.onLargePaste(t);}"
           + "},true);})();";
 
     private static int startedCount = 0;
@@ -89,8 +72,6 @@ public final class WebViewActivity extends Activity {
     private Bundle deferredRestore;
     private boolean isVisible;
     private boolean needsRebuild;
-    private long lastPasteAt;
-    private int pasteEpoch;
 
     private String siteUrl;
     private String baseHost;
@@ -159,7 +140,6 @@ public final class WebViewActivity extends Activity {
     }
 
     private void evictForSiteSwitch() {
-        pasteEpoch++;
         if (webView == null) return;
         try {
             Bundle state = new Bundle();
@@ -195,6 +175,7 @@ public final class WebViewActivity extends Activity {
         webView.setBackgroundColor(bg);
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
+        webView.addJavascriptInterface(new PasteBridge(), "PinLoomBridge");
 
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);
@@ -217,10 +198,6 @@ public final class WebViewActivity extends Activity {
         }
 
         webView.setWebViewClient(new WebViewClient() {
-            @Override public void onPageStarted(WebView v, String url, Bitmap fav) {
-                pasteEpoch++;
-            }
-
             @Override public void onPageFinished(WebView v, String url) {
                 v.evaluateJavascript(FAST_PASTE_JS, null);
             }
@@ -231,7 +208,6 @@ public final class WebViewActivity extends Activity {
             }
 
             @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
-                pasteEpoch++;
                 if (fileCallback != null) {
                     fileCallback.onReceiveValue(null);
                     fileCallback = null;
@@ -364,60 +340,56 @@ public final class WebViewActivity extends Activity {
         needsRebuild = false;
     }
 
+    private final class PasteBridge {
+        @JavascriptInterface public void onLargePaste(String text) {
+            if (text != null) runOnUiThread(() -> handleLargePaste(text));
+        }
+    }
+
     private void handleLargePaste(String raw) {
         if (webView == null || isFinishing() || isDestroyed()) return;
-        long now = SystemClock.uptimeMillis();
-        if (now - lastPasteAt < 250) return;
-        lastPasteAt = now;
-
-        if (raw.length() > MAX_PASTE_CHARS) {
-            Toast.makeText(this, "Paste exceeds 256 KB limit", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        final int epoch = pasteEpoch;
-        webView.evaluateJavascript("if(window.__plSaveSel)window.__plSaveSel();", null);
-
         if (raw.length() < ATTACH_PASTE_MIN) {
-            fastInject(raw, epoch);
+            fastInject(raw);
             return;
         }
         int kb = Math.max(1, raw.length() / 1024);
         new AlertDialog.Builder(this)
                 .setTitle("Large paste (" + kb + " KB)")
-                .setMessage("Attach as paste.txt to avoid editor lag?")
-                .setPositiveButton("Attach as paste.txt", (d, w) -> {
-                    if (epoch == pasteEpoch) attachAsTxt(raw, epoch);
-                })
-                .setNeutralButton("Paste as text", (d, w) -> {
-                    if (epoch == pasteEpoch) fastInject(raw, epoch);
-                })
+                .setMessage("Attach as paste.txt to avoid freezing the editor?")
+                .setPositiveButton("Attach as paste.txt", (d, w) -> attachAsTxt(raw))
+                .setNeutralButton("Paste as text", (d, w) -> fastInject(raw))
                 .setNegativeButton("Cancel", null)
                 .show();
     }
 
-    private void attachAsTxt(String raw, int epoch) {
-        if (webView == null || epoch != pasteEpoch) return;
+    private void attachAsTxt(String raw) {
+        if (webView == null) return;
         String q = JSONObject.quote(raw);
         String js = "(function(t){try{"
                 + "var f=new File([t],'paste.txt',{type:'text/plain'});"
                 + "var dt=new DataTransfer();dt.items.add(f);"
                 + "var inp=document.querySelector('input[type=\"file\"]');"
                 + "if(inp){inp.files=dt.files;inp.dispatchEvent(new Event('change',{bubbles:true}));return 'ok';}"
-                + "return 'none';"
+                + "var el=document.activeElement||document.body;"
+                + "el.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:dt}));"
+                + "return 'drop';"
                 + "}catch(e){return 'fail';}})(" + q + ");";
         webView.evaluateJavascript(js, res -> {
-            if ("\"ok\"".equals(res)) {
-                Toast.makeText(this, "Attached paste.txt (" + (raw.length() / 1024) + " KB)", Toast.LENGTH_SHORT).show();
-            } else {
-                fastInject(raw, epoch);
-            }
+            if ("\"fail\"".equals(res) || "null".equals(res)) fastInject(raw);
+            else Toast.makeText(this, "Attached paste.txt (" + (raw.length() / 1024) + " KB)", Toast.LENGTH_SHORT).show();
         });
     }
 
-    private void fastInject(String raw, int epoch) {
-        if (webView == null || epoch != pasteEpoch) return;
+    private void fastInject(String raw) {
+        if (webView == null) return;
         String q = JSONObject.quote(raw);
-        String js = "if(window.__plInsert){window.__plInsert(" + q + ");}";
+        String js = "(function(t){var el=document.activeElement;if(!el)return;"
+                + "var prev=el.style.contain;try{el.spellcheck=false;el.setAttribute('autocorrect','off');el.style.contain='layout style';}catch(x){}"
+                + "if(el.tagName==='TEXTAREA'||el.tagName==='INPUT'){"
+                + "el.setRangeText(t,el.selectionStart,el.selectionEnd,'end');"
+                + "el.dispatchEvent(new Event('input',{bubbles:true}));"
+                + "}else{document.execCommand('insertText',false,t);}"
+                + "requestAnimationFrame(function(){try{el.style.contain=prev||'';}catch(x){}});})(" + q + ");";
         webView.evaluateJavascript(js, null);
         if (raw.length() >= 8000) {
             Toast.makeText(this, "Fast-pasted " + (raw.length() / 1024) + " KB", Toast.LENGTH_SHORT).show();
@@ -438,6 +410,15 @@ public final class WebViewActivity extends Activity {
                         return true;
                     }
                     return super.commitText(text, newCursorPosition);
+                }
+
+                @Override public boolean setComposingText(CharSequence text, int newCursorPosition) {
+                    if (text != null && text.length() >= FAST_PASTE_MIN) {
+                        String copy = text.toString();
+                        runOnUiThread(() -> handleLargePaste(copy));
+                        return true;
+                    }
+                    return super.setComposingText(text, newCursorPosition);
                 }
 
                 @Override public boolean performContextMenuAction(int id) {
@@ -566,7 +547,6 @@ public final class WebViewActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        pasteEpoch++;
         if (liveOwner.get() == this) liveOwner = new WeakReference<>(null);
         if (waitingOwner.get() == this) waitingOwner = new WeakReference<>(null);
         if (webView != null) {
