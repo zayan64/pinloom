@@ -64,18 +64,29 @@ public final class WebViewActivity extends Activity {
           + "if(window.PinLoomBridge){window.PinLoomBridge.onLargePaste(t);}"
           + "},true);})();";
 
+    // Dormant outside /reels. The preload hint only touches http(s) videos: MSE (blob:) ignores it.
     private static final String REELS_PERF_JS =
-            "(function(){var ID='pl-reels-perf';"
-          + "function apply(){var on=location.pathname.indexOf('/reels')===0;"
-          + "var s=document.getElementById(ID);"
-          + "if(on&&!s){s=document.createElement('style');s.id=ID;"
-          + "s.textContent='video{transform:translateZ(0);will-change:transform}[style*=\"backdrop-filter\"],header,nav,footer{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}';"
+            "(function(){if(window.__plReels){window.__plReels();return;}"
+          + "var ID='pl-reels-perf',w=null,was=null;"
+          + "function cool(){if(!w)return;"
+          + "if(was===null)w.removeAttribute('preload');else w.setAttribute('preload',was);w=null;}"
+          // Warm one video: the next one, and only once the playing one is fully healthy.
+          + "function warm(){var a=document.getElementsByTagName('video'),i=0;"
+          + "while(i<a.length&&a[i].paused)i++;var c=a[i],n=a[i+1];"
+          + "if(!c||!n||n===w||c.readyState<4||!/^https?:/.test(n.currentSrc||n.src))return;"
+          + "cool();if(n.getAttribute('preload')==='auto')return;"
+          + "w=n;was=n.getAttribute('preload');n.setAttribute('preload','auto');}"
+          + "function apply(){var s=document.getElementById(ID);"
+          + "if(!/^\\/reels(\\/|$)/.test(location.pathname)){cool();if(s)s.remove();return;}"
+          + "if(!s){s=document.createElement('style');s.id=ID;"
+          + "s.textContent='[style*=\"backdrop-filter\"],header,nav,footer{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}';"
           + "(document.head||document.documentElement).appendChild(s);}"
-          + "else if(!on&&s){s.remove();}}"
-          + "apply();"
-          + "if(!window.__plReelsHook){window.__plReelsHook=1;"
-          + "var wrap=function(k){var o=history[k];if(!o)return;history[k]=function(){var r=o.apply(this,arguments);apply();return r;};};"
-          + "wrap('pushState');wrap('replaceState');window.addEventListener('popstate',apply);}"
+          + "warm();}"
+          + "window.__plReels=apply;"
+          + "['playing','canplaythrough','loadstart'].forEach(function(e){document.addEventListener(e,apply,true);});"
+          + "['pushState','replaceState'].forEach(function(k){var o=history[k];"
+          + "history[k]=function(){var r=o.apply(this,arguments);apply();return r;};});"
+          + "window.addEventListener('popstate',apply);apply();"
           + "})();";
 
     private static int startedCount = 0;
@@ -227,6 +238,7 @@ public final class WebViewActivity extends Activity {
         webView.setWebViewClient(new WebViewClient() {
             @Override public void onPageStarted(WebView v, String url, Bitmap favicon) {
                 pasteEpoch++;
+                v.getSettings().setOffscreenPreRaster(isInstagramUrl(url));
             }
 
             @Override public void onPageFinished(WebView v, String url) {
@@ -351,7 +363,7 @@ public final class WebViewActivity extends Activity {
                     try { startActivityForResult(p.createIntent(), REQ_FILE); }
                     catch (Exception e2) {
                         fileCallback = null;
-                        if (webView != null) webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
+                        if (webView != null) webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, !isVisible);
                         resumeWaitingOwner();
                         return false;
                     }
@@ -604,7 +616,7 @@ public final class WebViewActivity extends Activity {
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         if (req == REQ_FILE && fileCallback != null) {
-            if (webView != null) webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
+            if (webView != null) webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, !isVisible);
             Uri[] out = null;
             if (res == RESULT_OK && data != null) {
                 if (data.getClipData() != null && data.getClipData().getItemCount() > 0) {
