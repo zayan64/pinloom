@@ -227,23 +227,23 @@ public final class WebViewActivity extends Activity {
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         ws.setAlgorithmicDarkeningAllowed(true);
         ws.setTextZoom(zoom);
-        ws.setOffscreenPreRaster(isInstagramUrl(siteUrl));
         if (desktop) {
             ws.setUserAgentString(DESKTOP_UA);
             ws.setUseWideViewPort(true);
             ws.setLoadWithOverviewMode(true);
+        } else {
+            String ua = ws.getUserAgentString();
+            if (ua != null) ws.setUserAgentString(ua.replace("; wv)", ")"));
         }
 
         webView.setWebViewClient(new WebViewClient() {
             @Override public void onPageStarted(WebView v, String url, Bitmap favicon) {
                 pasteEpoch++;
-                v.getSettings().setOffscreenPreRaster(isInstagramUrl(url));
             }
 
             @Override public void onPageFinished(WebView v, String url) {
                 v.evaluateJavascript(FAST_PASTE_JS, null);
                 boolean isIg = isInstagramUrl(url);
-                v.getSettings().setOffscreenPreRaster(isIg);
                 if (isIg) v.evaluateJavascript(REELS_PERF_JS, null);
             }
 
