@@ -18,6 +18,8 @@ import android.os.Environment;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
@@ -62,6 +64,20 @@ public final class WebViewActivity extends Activity {
           + "if(window.PinLoomBridge){window.PinLoomBridge.onLargePaste(t);}"
           + "},true);})();";
 
+    private static final String REELS_PERF_JS =
+            "(function(){var ID='pl-reels-perf';"
+          + "function apply(){var on=location.pathname.indexOf('/reels')===0;"
+          + "var s=document.getElementById(ID);"
+          + "if(on&&!s){s=document.createElement('style');s.id=ID;"
+          + "s.textContent='video{transform:translateZ(0);will-change:transform}[style*=\"backdrop-filter\"],header,nav,footer{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}';"
+          + "(document.head||document.documentElement).appendChild(s);}"
+          + "else if(!on&&s){s.remove();}}"
+          + "apply();"
+          + "if(!window.__plReelsHook){window.__plReelsHook=1;"
+          + "var wrap=function(k){var o=history[k];if(!o)return;history[k]=function(){var r=o.apply(this,arguments);apply();return r;};};"
+          + "wrap('pushState');wrap('replaceState');window.addEventListener('popstate',apply);}"
+          + "})();";
+
     private static int startedCount = 0;
     private static WeakReference<WebViewActivity> liveOwner = new WeakReference<>(null);
     private static WeakReference<WebViewActivity> waitingOwner = new WeakReference<>(null);
@@ -77,6 +93,8 @@ public final class WebViewActivity extends Activity {
     private boolean needsRebuild;
     private long lastPasteAt;
     private int pasteEpoch;
+    private View customView;
+    private WebChromeClient.CustomViewCallback customViewCallback;
 
     private String siteUrl;
     private String baseHost;
@@ -122,7 +140,8 @@ public final class WebViewActivity extends Activity {
 
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> {
-                    if (webView != null && webView.canGoBack()) webView.goBack();
+                    if (customView != null) hideCustomView();
+                    else if (webView != null && webView.canGoBack()) webView.goBack();
                     else moveTaskToBack(true);
                 });
 
@@ -146,6 +165,7 @@ public final class WebViewActivity extends Activity {
 
     private void evictForSiteSwitch() {
         pasteEpoch++;
+        hideCustomView();
         if (webView == null) return;
         try {
             Bundle state = new Bundle();
@@ -180,7 +200,7 @@ public final class WebViewActivity extends Activity {
         webView = new FastWebView(this);
         webView.setBackgroundColor(bg);
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
+        webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
         webView.addJavascriptInterface(new PasteBridge(), "PinLoomBridge");
 
         CookieManager cookies = CookieManager.getInstance();
@@ -197,6 +217,7 @@ public final class WebViewActivity extends Activity {
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         ws.setAlgorithmicDarkeningAllowed(true);
         ws.setTextZoom(zoom);
+        ws.setOffscreenPreRaster(isInstagramUrl(siteUrl));
         if (desktop) {
             ws.setUserAgentString(DESKTOP_UA);
             ws.setUseWideViewPort(true);
@@ -210,6 +231,9 @@ public final class WebViewActivity extends Activity {
 
             @Override public void onPageFinished(WebView v, String url) {
                 v.evaluateJavascript(FAST_PASTE_JS, null);
+                boolean isIg = isInstagramUrl(url);
+                v.getSettings().setOffscreenPreRaster(isIg);
+                if (isIg) v.evaluateJavascript(REELS_PERF_JS, null);
             }
 
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
@@ -219,6 +243,7 @@ public final class WebViewActivity extends Activity {
 
             @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
                 pasteEpoch++;
+                hideCustomView();
                 if (fileCallback != null) {
                     fileCallback.onReceiveValue(null);
                     fileCallback = null;
@@ -276,6 +301,23 @@ public final class WebViewActivity extends Activity {
             @Override public void onProgressChanged(WebView view, int p) {
                 progress.setVisibility(p < 100 ? View.VISIBLE : View.GONE);
                 progress.setProgress(p);
+            }
+
+            @Override public void onShowCustomView(View view, CustomViewCallback cb) {
+                if (customView != null) { cb.onCustomViewHidden(); return; }
+                customView = view;
+                customViewCallback = cb;
+                root.addView(view, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                WindowInsetsController ic = getWindow().getInsetsController();
+                if (ic != null) {
+                    ic.hide(WindowInsets.Type.systemBars());
+                    ic.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                }
+            }
+
+            @Override public void onHideCustomView() {
+                hideCustomView();
             }
 
             @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
@@ -355,6 +397,18 @@ public final class WebViewActivity extends Activity {
         @JavascriptInterface public void onLargePaste(String text) {
             if (text != null) runOnUiThread(() -> handleLargePaste(text));
         }
+    }
+
+    private void hideCustomView() {
+        if (customView == null) return;
+        root.removeView(customView);
+        customView = null;
+        if (customViewCallback != null) {
+            customViewCallback.onCustomViewHidden();
+            customViewCallback = null;
+        }
+        WindowInsetsController ic = getWindow().getInsetsController();
+        if (ic != null) ic.show(WindowInsets.Type.systemBars());
     }
 
     private void handleLargePaste(String raw) {
@@ -462,6 +516,12 @@ public final class WebViewActivity extends Activity {
         }
     }
 
+    private boolean isInstagramUrl(String url) {
+        if (url == null) return false;
+        String host = Uri.parse(url).getHost();
+        return host != null && sameSite("instagram.com", host);
+    }
+
     private boolean sameSite(String a, String b) {
         a = a.toLowerCase().replaceFirst("^www\\.", "");
         b = b.toLowerCase().replaceFirst("^www\\.", "");
@@ -477,11 +537,17 @@ public final class WebViewActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        if (webView != null) webView.onResume();
+        if (webView != null) {
+            webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+            webView.onResume();
+        }
     }
 
     @Override protected void onPause() {
         if (webView != null) {
+            if (fileCallback == null) {
+                webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
+            }
             webView.onPause();
             CookieManager.getInstance().flush();
         }
@@ -570,6 +636,7 @@ public final class WebViewActivity extends Activity {
 
     @Override protected void onDestroy() {
         pasteEpoch++;
+        hideCustomView();
         if (liveOwner.get() == this) liveOwner = new WeakReference<>(null);
         if (waitingOwner.get() == this) waitingOwner = new WeakReference<>(null);
         if (webView != null) {
